@@ -1,0 +1,44 @@
+app:
+  title: "Funding Rates Exchange Tool"
+  # Scheduler tick in seconds (checks what needs fetching; does NOT fetch everything each tick)
+  scheduler_tick_seconds: 60
+  # Fetch window: start fetching when we are within this many minutes BEFORE next funding settlement
+  fetch_window_minutes: 20
+  # Also allow a minimal "too early" guard, in minutes before next settle (avoid fetching far too early)
+  # If remaining time > (fetch_window_minutes + early_guard_minutes), skip.
+  early_guard_minutes: 120
+  max_concurrency: 5
+  timezone: "Europe/Berlin"
+  title: "Funding Rates Exchange Tool"
+
+filters:
+  # Mindest-Quote-Volumen der letzten 24h (in Quote-Asset-Einheiten, z.B. USDT)
+  # Beispiel: 10_000_000 = 10M
+  min_quote_volume: 10000000
+
+symbols:
+  coins: ["BTC", "ETH"]
+  quote: "USDT"
+  top_marketcap_n: 200
+
+exchanges:
+  binance:
+    enabled: true
+    base_url: "https://fapi.binance.com"
+    # Trade assumptions (basis points are in decimal percent terms)
+    maker_fee_pct: 0.02      # 0.02% (example)
+    taker_fee_pct: 0.04      # 0.04% (example)
+    slippage_bps: 2          # 2 bps = 0.02% each side
+    risk_pct: 0.01           # 1% of balance risk per trade
+    max_leverage: 20
+    stop_distance_pct: 0.005 # 0.5% stop distance
+
+  mexc:
+    enabled: true
+    base_url: "https://api.mexc.com"
+    maker_fee_pct: 0.02
+    taker_fee_pct: 0.06
+    slippage_bps: 3
+    risk_pct: 0.01
+    max_leverage: 20
+    stop_distance_pct: 0.006

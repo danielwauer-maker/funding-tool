@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ title }}</title>
+
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 16px; }
+    .topbar { display:flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+    .muted { color: #666; font-size: 12px; }
+    a { color: inherit; }
+
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ddd; padding: 8px; vertical-align: middle; }
+    th { background: #f5f5f5; text-align: left; }
+    thead th { font-weight: 700; }
+
+    .group { text-align: center; }
+    .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+
+    tbody tr:nth-child(even) { background: #fcfcfc; }
+
+    .countdown-soon { color: #c00; font-weight: 700; }
+    .countdown-urgent { color: #800; font-weight: 800; }
+
+    .not-listed { color: #b00; font-weight: 600; text-align: center; }
+
+    /* Sortable headers */
+    th.sortable { cursor: pointer; user-select: none; }
+    th.sortable:hover { background: #ededed; }
+    .sort-ind { font-size: 11px; color: #666; margin-left: 6px; }
+
+    .idx-col { width: 44px; text-align: right; }
+    .coin-col { width: 110px; }
+    .fund-col { width: 130px; }
+    .cd-col { width: 160px; }
+    .int-col { width: 90px; }
+    .mcap-col { width: 130px; }
+  </style>
+</head>
+
+<body>
+  <div class="topbar">
+    <div>
+      <h2 style="margin:0;">{{ title }}</h2>
+      <div class="muted">
+        TZ: {{ timezone }} ·
+        Local Time: <span id="tzClock">--</span> ·
+        Generated: <span id="generatedAt">{{ generated_at }}</span>
+      </div>
+    </div>
+
+    <div class="muted" style="display:flex; gap:12px; align-items:center;">
+      <a href="{{ links.opportunities }}">Opportunities</a>
+      <span>·</span>
+      <a href="{{ links.export_dashboard }}">Export Dashboard CSV</a>
+    </div>
+  </div>
+
+  <div style="margin-top:12px;"></div>
+
+  <table id="dashTable">
+    <thead>
+      <tr>
+        <th class="idx-col" rowspan="2">#</th>
+        <th class="coin-col" rowspan="2">Symbol</th>
+        {% for ex in exchanges %}
+          <th class="group" colspan="4">{{ ex|upper }}</th>
+        {% endfor %}
+      </tr>
+      <tr>
+        {% for ex in exchanges %}
+          <th class="fund-col sortable" data-sort-key="{{ ex }}_funding" data-sort-type="number">
+            Funding<span class="sort-ind" aria-hidden="true"></span>
+          </th>
+          <th class="cd-col">Countdown</th>
+          <th class="int-col">Interval</th>
+          <th class="mcap-col sortable" data-sort-key="marketcap" data-sort-type="number">
+            MCap<span class="sort-ind" aria-hidden="true"></span>
+          </th>
+        {% endfor %}
+      </tr>
+    </thead>
+
+    <tbody>
+      {% for row in grid %}
+        {# build a row-level numeric marketcap for sorting #}
+        {% set mc = row.market_cap if row.market_cap is not none else 0 %}
+        <tr
+          data-marketcap="{{ mc }}"
+          {% for ex in exchanges %}
+            {% set c = row.cells[ex] %}
+            data-{{ ex }}_funding="{{ c.funding_rate if c.ok else '' }}"
+          {% endfor %}
+        >
+          <td class="idx-col num row-idx"></td>
+          <td class="coin-col"><strong>{{ row.coin }}</strong></td>
+
+          {% for ex in exchanges %}
+            {% set c = row.cells[ex] %}
+
+            {% if c.ok %}
+              <td class="num fund-col">{{ (c.funding_rate * 100)|fmt_num(6) }}%</td>
+
+              <td class="num cd-col">
+                <span
+                  class="countdown {{ c.countdown_class }}"
+                  data-seconds="{{ c.countdown_s if c.countdown_s is not none else '' }}"
+                >
+                  {{ c.countdown }}
+                </span>
+                <span class="muted"> Min:Sec</span>
+              </td>
+
+              <td class="num int-col">{{ c.interval }}</td>
+            {% else %}
+              <td class="not-listed fund-col">Coin nicht gelistet</td>
+              <td class="not-listed cd-col">Coin nicht gelistet</td>
+              <td class="not-listed int-col">Coin nicht gelistet</td>
+            {% endif %}
+
+            {# MarketCap is coin-level; show even if not listed on exchange #}
+            <td class="num mcap-col">
+              {% if row.market_cap is not none %}
+                {{ row.market_cap|human_vol }}
+              {% else %}
+                -
+              {% endif %}
+            </td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <script>
+    (function () {
+      // ---- Timezone clock (updates every second) ----
+      const tz = "{{ timezone }}";
+      const clockEl = document.getElementById("tzClock");
+
+      function fmtTzNow() {
+        try {
+          const now = new Date();
+          const fmt = new Intl.DateTimeFormat(undefined, {
+            timeZone: tz,
+            year: "numeric", month: "2-digit", day: "2-digit",
+            hour: "2-digit", minute: "2-digit", second: "2-digit"
+          });
+          return fmt.format(now);
+        } catch (e) {
+          return new Date().toLocaleString();
+        }
+      }
+
+      // ---- Countdown updater (updates every second) ----
+      function pad2(n) { return String(n).padStart(2, "0"); }
+
+      function updateCountdowns() {
+        const els = document.querySelectorAll(".countdown[data-seconds]");
+        els.forEach(el => {
+          const raw = el.getAttribute("data-seconds");
+          if (!raw) return;
+
+          let s = parseInt(raw, 10);
+          if (Number.isNaN(s)) return;
+
+          s = Math.max(0, s - 1);
+          el.setAttribute("data-seconds", String(s));
+
+          const m = Math.floor(s / 60);
+          const sec = s % 60;
+          el.textContent = pad2(m) + ":" + pad2(sec);
+
+          el.classList.remove("countdown-soon", "countdown-urgent");
+          if (s > 0 && s < 5 * 60) el.classList.add("countdown-urgent");
+          else if (s > 0 && s < 10 * 60) el.classList.add("countdown-soon");
+        });
+      }
+
+      // ---- Row numbering ----
+      function renumber() {
+        document.querySelectorAll("#dashTable tbody tr").forEach((tr, i) => {
+          const td = tr.querySelector(".row-idx");
+          if (td) td.textContent = String(i + 1);
+        });
+      }
+
+      // ---- Sorting (click headers) ----
+      let sortState = { key: null, dir: "desc" };
+
+      function clearIndicators() {
+        document.querySelectorAll("th.sortable .sort-ind").forEach(sp => sp.textContent = "");
+      }
+
+      function setIndicator(th, dir) {
+        const sp = th.querySelector(".sort-ind");
+        if (!sp) return;
+        sp.textContent = dir === "asc" ? "▲" : "▼";
+      }
+
+      function getNumeric(tr, key) {
+        if (key === "marketcap") {
+          const v = tr.getAttribute("data-marketcap");
+          const n = parseFloat(v);
+          return Number.isFinite(n) ? n : -Infinity;
+        }
+        const v = tr.getAttribute("data-" + key);
+        if (v === null || v === "") return -Infinity;
+        const n = parseFloat(v);
+        return Number.isFinite(n) ? n : -Infinity;
+      }
+
+      function sortBy(key) {
+        const tbody = document.querySelector("#dashTable tbody");
+        const rows = Array.from(tbody.querySelectorAll("tr"));
+
+        const sameKey = (sortState.key === key);
+        const dir = sameKey ? (sortState.dir === "asc" ? "desc" : "asc") : "desc";
+        sortState = { key, dir };
+
+        rows.sort((a, b) => {
+          const av = getNumeric(a, key);
+          const bv = getNumeric(b, key);
+          if (av === bv) return 0;
+          return dir === "asc" ? (av - bv) : (bv - av);
+        });
+
+        rows.forEach(r => tbody.appendChild(r));
+        renumber();
+
+        clearIndicators();
+        const th = document.querySelector(`th.sortable[data-sort-key="${CSS.escape(key)}"]`);
+        if (th) setIndicator(th, dir);
+      }
+
+      document.querySelectorAll("th.sortable").forEach(th => {
+        th.addEventListener("click", () => {
+          const key = th.getAttribute("data-sort-key");
+          if (key) sortBy(key);
+        });
+      });
+
+      // initial paint
+      clockEl.textContent = fmtTzNow();
+      (function initCountdowns() {
+        document.querySelectorAll(".countdown[data-seconds]").forEach(el => {
+          const raw = el.getAttribute("data-seconds");
+          if (!raw) return;
+          const s = parseInt(raw, 10);
+          if (Number.isNaN(s)) return;
+          el.textContent = pad2(Math.floor(s / 60)) + ":" + pad2(s % 60);
+        });
+      })();
+
+      renumber();
+      setInterval(() => {
+        clockEl.textContent = fmtTzNow();
+        updateCountdowns();
+      }, 1000);
+
+    })();
+  </script>
+</body>
+</html>
